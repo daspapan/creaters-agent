@@ -1,0 +1,12 @@
+{
+  "name": "@kids/core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Domain rules shared by every app: story/post status state machine, idempotency keys, clock.",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  }
+}

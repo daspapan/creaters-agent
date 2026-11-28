@@ -1,0 +1,58 @@
+# Continuous integration: runs on every push and pull request.
+# Mirrors the Phase 0 exit gate: lint, typecheck, unit + integration tests,
+# builds, and a secrets scan.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: kids
+          POSTGRES_PASSWORD: kids
+          POSTGRES_DB: kids_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U kids"
+          --health-interval 5s
+          --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+
+    env:
+      TEST_DATABASE_URL: postgres://kids:kids@localhost:5432/kids_test
+      REDIS_URL: redis://localhost:6379
+      LOG_LEVEL: silent
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test:unit
+      - run: pnpm test:integration
+      - run: pnpm build
+
+  secrets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

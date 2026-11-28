@@ -1,0 +1,43 @@
+// Grafana Alloy on the Mac: read every container's stdout and send it to Loki.
+// Our services log JSON (pino), so we lift trace_id and level out of each line.
+
+discovery.docker "containers" {
+  host = "unix:///var/run/docker.sock"
+}
+
+// Turn Docker's "/kids-agent-api-1" into a clean "container" label.
+discovery.relabel "containers" {
+  targets = []
+
+  rule {
+    source_labels = ["__meta_docker_container_name"]
+    regex         = "/(.*)"
+    target_label  = "container"
+  }
+}
+
+loki.source.docker "containers" {
+  host          = "unix:///var/run/docker.sock"
+  targets       = discovery.docker.containers.targets
+  relabel_rules = discovery.relabel.containers.rules
+  forward_to    = [loki.process.json.receiver]
+}
+
+loki.process "json" {
+  stage.json {
+    expressions = { level = "level", service = "service", trace_id = "trace_id" }
+  }
+
+  // Low-cardinality fields become labels; trace_id stays in the line (Grafana links it to Tempo).
+  stage.labels {
+    values = { level = "", service = "" }
+  }
+
+  forward_to = [loki.write.local.receiver]
+}
+
+loki.write "local" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}

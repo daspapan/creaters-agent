@@ -1,0 +1,15 @@
+# Force LF line endings on every machine, including Windows.
+#
+# This matters: the Mac and the Vivobook compare sha256 hashes of the ComfyUI
+# workflow files (test X-T03). Git for Windows converts LF to CRLF by default,
+# which would change the bytes and make every render fail with WORKFLOW_HASH_MISMATCH.
+* text=auto eol=lf
+
+# PowerShell scripts are happier with CRLF on Windows.
+*.ps1 text eol=crlf
+
+# Binary files: never touch.
+*.png binary
+*.jpg binary
+*.safetensors binary
+*.gguf binary
