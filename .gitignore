@@ -14,3 +14,6 @@ apps/comfy-gateway/data/
 # OS noise
 .DS_Store
 Thumbs.db
+
+# Redis snapshot files from local runs
+dump.rdb
