@@ -1,0 +1,44 @@
+# Alert rules. Each one maps to a row of the "Alerts" table in the roadmap doc.
+# Metric names come from packages/telemetry/src/metrics.ts (dots become underscores)
+# and from the render gateway (apps/comfy-gateway/src/metrics.ts).
+groups:
+  - name: kids-agent
+    rules:
+      - alert: RenderGatewayDown
+        expr: max(render_gateway_up) < 1
+        for: 10m
+        labels: { severity: warning, audience: operator }
+        annotations:
+          summary: "The Vivobook render gateway has not answered for 10 minutes"
+          description: "New images wait until it is back. Check the laptop is awake, plugged in and on Wi-Fi."
+
+      - alert: JobFailureRateHigh
+        expr: |
+          sum by (queue) (rate(agent_job_failures_total[5m]))
+            / sum by (queue) (rate(agent_job_duration_seconds_count[5m])) > 0.05
+        for: 5m
+        labels: { severity: warning, audience: operator }
+        annotations:
+          summary: "More than 5% of {{ $labels.queue }} jobs are failing"
+
+      - alert: HeartbeatMissing
+        expr: sum(increase(agent_job_duration_seconds_count{queue="maintenance", job_name="heartbeat"}[5m])) < 1
+        for: 5m
+        labels: { severity: critical, audience: operator }
+        annotations:
+          summary: "The workers have not run their heartbeat for 5 minutes"
+          description: "Workers may be stopped, or Redis is down. Nothing in the pipeline is moving."
+
+      - alert: RenderOutOfMemoryRepeated
+        expr: increase(render_oom_total[1h]) > 3
+        labels: { severity: info, audience: operator }
+        annotations:
+          summary: "The RTX 4050 ran out of memory more than 3 times in an hour"
+          description: "Lower the render size or steps in the workflow, or close other GPU apps on the Vivobook."
+
+      - alert: ComfyUIDown
+        expr: max(comfy_up) < 1
+        for: 5m
+        labels: { severity: warning, audience: operator }
+        annotations:
+          summary: "ComfyUI Desktop is not running on the Vivobook"

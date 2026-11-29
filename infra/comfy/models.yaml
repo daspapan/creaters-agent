@@ -1,0 +1,29 @@
+# Model files the workflows need, relative to ComfyUI's "models" folder.
+#
+# The gateway hashes each file (cached by size + modified time) and refuses renders
+# if a required file is missing or different (test X-T04).
+#
+# The sha256 values below are placeholders (all zeros). After downloading each file
+# from its official page, run infra/windows/hash-models.ps1 on the Vivobook, compare
+# the printed hash with the one shown on the download page, and paste it here.
+# Until COMFY_MODELS_DIR is set in the gateway's .env, this check is skipped.
+models:
+  - file: checkpoints/sd_xl_base_1.0.safetensors
+    sha256: "0000000000000000000000000000000000000000000000000000000000000000"
+    required: true
+    note: SDXL base 1.0 (stabilityai/stable-diffusion-xl-base-1.0 on Hugging Face)
+
+  - file: ipadapter/ip-adapter-plus_sdxl_vit-h.safetensors
+    sha256: "0000000000000000000000000000000000000000000000000000000000000000"
+    required: true
+    note: IP-Adapter Plus SDXL (h94/IP-Adapter on Hugging Face), used by sdxl-ipadapter-image
+
+  - file: clip_vision/CLIP-ViT-H-14-laion2B-s32B-b79K.safetensors
+    sha256: "0000000000000000000000000000000000000000000000000000000000000000"
+    required: true
+    note: CLIP vision encoder required by IP-Adapter Plus
+
+  - file: unet/flux1-schnell-Q4_K_S.gguf
+    sha256: "0000000000000000000000000000000000000000000000000000000000000000"
+    required: false
+    note: Optional FLUX.1 schnell (Apache 2.0) quantised for 6 GB VRAM. Never use FLUX.1 dev for published work.

@@ -1,0 +1,40 @@
+# OpenTelemetry Collector on the Mac.
+# Receives traces and metrics (OTLP over HTTP) from the API, workers and the
+# Vivobook's render gateway, and forwards them:
+#   traces  -> Tempo
+#   metrics -> exposed on :8889 for Prometheus to scrape
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+      grpc:
+        endpoint: 0.0.0.0:4317
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 200
+  batch: {}
+
+exporters:
+  otlp/tempo:
+    endpoint: tempo:4317
+    tls:
+      insecure: true
+  prometheus:
+    endpoint: 0.0.0.0:8889
+    # Copy service.name etc. onto every metric as labels, so dashboards can filter by service.
+    resource_to_telemetry_conversion:
+      enabled: true
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [otlp/tempo]
+    metrics:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [prometheus]

@@ -1,0 +1,16 @@
+# Alertmanager sends every alert to the ntfy topic Ananya and the operator subscribe to.
+#
+# "?template=alertmanager" asks ntfy to format the alert nicely (built-in template in
+# recent ntfy versions). If your ntfy version does not have it, alerts still arrive,
+# just as raw JSON.
+route:
+  receiver: ntfy
+  group_by: ["alertname"]
+  group_wait: 30s
+  repeat_interval: 4h
+
+receivers:
+  - name: ntfy
+    webhook_configs:
+      - url: "http://ntfy/kids-agent-alerts?template=alertmanager"
+        send_resolved: true

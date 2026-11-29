@@ -1,0 +1,26 @@
+{
+  "name": "@kids/workers",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "BullMQ background workers on the MacBook: outbox relay, story events, render dispatch to the Windows gateway.",
+  "scripts": {
+    "dev": "tsx watch --env-file-if-exists=../../.env src/index.ts",
+    "start": "node dist/index.js",
+    "build": "tsup",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@kids/contracts": "workspace:*",
+    "@kids/core": "workspace:*",
+    "@kids/db": "workspace:*",
+    "@kids/llm": "workspace:*",
+    "@kids/storage": "workspace:*",
+    "@kids/telemetry": "workspace:*",
+    "bullmq": "^6.7.10",
+    "drizzle-orm": "^0.45.4",
+    "fast-xml-parser": "^5.12.1",
+    "ioredis": "^6.1.0",
+    "zod": "^4.6.7"
+  }
+}

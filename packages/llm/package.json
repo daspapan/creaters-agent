@@ -1,0 +1,17 @@
+{
+  "name": "@kids/llm",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Ollama client with schema-checked JSON output, and the versioned prompt templates.",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@kids/contracts": "workspace:*",
+    "@kids/telemetry": "workspace:*",
+    "zod": "^4.6.7"
+  }
+}

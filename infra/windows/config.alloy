@@ -1,0 +1,64 @@
+// Grafana Alloy on the ASUS Vivobook.
+//
+// Collects, on this laptop:
+//   - render gateway metrics (http://127.0.0.1:7860/metrics)
+//   - Windows metrics (CPU, memory, disk) from Alloy's built-in Windows exporter
+//   - GPU metrics from nvidia_gpu_exporter (http://127.0.0.1:9835/metrics)
+//   - the gateway's log file
+// and sends everything to the Mac: metrics to Prometheus, logs to Loki.
+//
+// Install Alloy as a service (winget install GrafanaLabs.Alloy), point it at this
+// file, and change "macbook.local" if your Mac uses another name.
+
+// ---------------------------------------------------------------- metrics
+prometheus.exporter.windows "host" {}
+
+prometheus.scrape "windows" {
+  targets    = prometheus.exporter.windows.host.targets
+  job_name   = "vivobook-windows"
+  forward_to = [prometheus.remote_write.mac.receiver]
+}
+
+prometheus.scrape "gateway" {
+  targets    = [{ "__address__" = "127.0.0.1:7860" }]
+  job_name   = "comfy-gateway"
+  forward_to = [prometheus.remote_write.mac.receiver]
+}
+
+prometheus.scrape "gpu" {
+  targets    = [{ "__address__" = "127.0.0.1:9835" }]
+  job_name   = "vivobook-gpu"
+  forward_to = [prometheus.remote_write.mac.receiver]
+}
+
+prometheus.remote_write "mac" {
+  endpoint {
+    url = "http://macbook.local:9090/api/v1/write"
+  }
+}
+
+// ---------------------------------------------------------------- logs
+local.file_match "gateway" {
+  path_targets = [{ "__path__" = "C:/kids-agent/logs/*.log", "service" = "comfy-gateway", "host" = "vivobook" }]
+}
+
+loki.source.file "gateway" {
+  targets    = local.file_match.gateway.targets
+  forward_to = [loki.process.json.receiver]
+}
+
+loki.process "json" {
+  stage.json {
+    expressions = { level = "level" }
+  }
+  stage.labels {
+    values = { level = "" }
+  }
+  forward_to = [loki.write.mac.receiver]
+}
+
+loki.write "mac" {
+  endpoint {
+    url = "http://macbook.local:3100/loki/api/v1/push"
+  }
+}

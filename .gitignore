@@ -1,0 +1,16 @@
+node_modules/
+dist/
+.next/
+.turbo/
+coverage/
+*.log
+
+# Local secrets and machine-specific settings. Never commit these.
+.env
+.env.*
+!.env.example
+apps/comfy-gateway/data/
+
+# OS noise
+.DS_Store
+Thumbs.db

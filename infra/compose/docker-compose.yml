@@ -1,0 +1,277 @@
+# ---------------------------------------------------------------------------
+# Everything that runs in Docker on the MacBook Pro (the server).
+#
+# Not in here, on purpose:
+#   - Ollama, mlx-whisper, ffmpeg  -> run natively on macOS (Docker on a Mac cannot use the Apple GPU)
+#   - ComfyUI + render gateway     -> run on the ASUS Vivobook (Windows)
+#
+# Profiles (start what you need):
+#   core           databases, storage, API, workers, dashboard, notifications
+#   observability  OTel Collector, Prometheus, Loki, Tempo, Grafana, Alertmanager, Phoenix
+#   tunnel         Cloudflare Tunnel (only /media and /oauth are exposed; needed from Phase 4)
+#
+#   make up        = core + observability
+#
+# Memory: OrbStack / Docker Desktop should be capped at about 5 GB on the 16 GB Mac.
+# The mem_limit values below add up to roughly that.
+#
+# Data lives on the external SSD: set DATA_DIR in .env (default below).
+# ---------------------------------------------------------------------------
+
+name: kids-agent
+
+x-node-app: &node-app
+  build:
+    context: ../..
+    dockerfile: infra/compose/node.Dockerfile
+  env_file: ../../.env
+  restart: unless-stopped
+  profiles: ["core"]
+
+services:
+  # ======================================================================= core
+
+  postgres:
+    image: pgvector/pgvector:pg16
+    profiles: ["core"]
+    environment:
+      POSTGRES_USER: kids
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-kids}
+      POSTGRES_DB: kids
+    volumes:
+      - ${DATA_DIR:-/Volumes/KidsSSD/kids-agent}/postgres:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:5432:5432" # Mac only, never the LAN
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kids"]
+      interval: 5s
+      retries: 20
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    profiles: ["core"]
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "200mb", "--maxmemory-policy", "noeviction"]
+    volumes:
+      - ${DATA_DIR:-/Volumes/KidsSSD/kids-agent}/redis:/data
+    ports:
+      - "127.0.0.1:6379:6379"
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+    restart: unless-stopped
+
+  # S3-compatible object storage. SeaweedFS replaces MinIO, whose community
+  # edition is no longer maintained. Credentials come from .env (S3_ACCESS_KEY / S3_SECRET_KEY).
+  storage:
+    image: chrislusf/seaweedfs:latest
+    profiles: ["core"]
+    env_file: ../../.env
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        cat > /tmp/s3.json <<JSON
+        {"identities":[{"name":"kids","credentials":[{"accessKey":"$${S3_ACCESS_KEY}","secretKey":"$${S3_SECRET_KEY}"}],"actions":["Admin","Read","Write","List","Tagging"]}]}
+        JSON
+        exec weed server -dir=/data -s3 -s3.port=8333 -s3.config=/tmp/s3.json -ip.bind=0.0.0.0
+    volumes:
+      - ${DATA_DIR:-/Volumes/KidsSSD/kids-agent}/storage:/data
+    ports:
+      - "8333:8333" # LAN: the Vivobook uploads renders here with presigned URLs
+    mem_limit: 512m
+    restart: unless-stopped
+
+  # Applies database migrations, then exits. api and workers wait for it.
+  migrate:
+    <<: *node-app
+    build:
+      context: ../..
+      dockerfile: infra/compose/node.Dockerfile
+      args: { APP: api }
+    command: ["pnpm", "db:migrate"]
+    environment:
+      DATABASE_URL: postgres://kids:${POSTGRES_PASSWORD:-kids}@postgres:5432/kids
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: "no"
+
+  api:
+    <<: *node-app
+    build:
+      context: ../..
+      dockerfile: infra/compose/node.Dockerfile
+      args: { APP: api }
+    environment:
+      DATABASE_URL: postgres://kids:${POSTGRES_PASSWORD:-kids}@postgres:5432/kids
+      REDIS_URL: redis://redis:6379
+      S3_ENDPOINT: http://storage:8333
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+    ports:
+      - "4000:4000" # LAN: the Vivobook calls /internal/* here
+    mem_limit: 384m
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:4000/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+
+  workers:
+    <<: *node-app
+    build:
+      context: ../..
+      dockerfile: infra/compose/node.Dockerfile
+      args: { APP: workers }
+    environment:
+      DATABASE_URL: postgres://kids:${POSTGRES_PASSWORD:-kids}@postgres:5432/kids
+      REDIS_URL: redis://redis:6379
+      S3_ENDPOINT: http://storage:8333
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      NTFY_URL: http://ntfy
+      # Ollama runs natively on the Mac; containers reach the Mac host by this name.
+      OLLAMA_URL: http://host.docker.internal:11434
+    mem_limit: 384m
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+
+  web:
+    <<: *node-app
+    build:
+      context: ../..
+      dockerfile: infra/compose/node.Dockerfile
+      args: { APP: web }
+    environment:
+      API_URL: http://api:4000
+    ports:
+      - "3000:3000" # the dashboard, open from any device on the LAN
+    mem_limit: 384m
+    depends_on:
+      api: { condition: service_started }
+
+  # Push notifications to Ananya's phone (install the ntfy app, subscribe to NTFY_TOPIC).
+  ntfy:
+    image: binwiederhier/ntfy:latest
+    profiles: ["core"]
+    command: ["serve"]
+    environment:
+      NTFY_BASE_URL: http://macbook.local:8090
+      NTFY_CACHE_FILE: /var/cache/ntfy/cache.db
+    volumes:
+      - ${DATA_DIR:-/Volumes/KidsSSD/kids-agent}/ntfy:/var/cache/ntfy
+    ports:
+      - "8090:80"
+    mem_limit: 64m
+    restart: unless-stopped
+
+  # ======================================================================= observability
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:latest
+    profiles: ["observability"]
+    command: ["--config=/etc/otel/config.yaml"]
+    volumes:
+      - ./config/otel/config.yaml:/etc/otel/config.yaml:ro
+    ports:
+      - "4318:4318" # LAN: the Vivobook's gateway sends traces here too
+    mem_limit: 256m
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:latest
+    profiles: ["observability"]
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=15d
+      - --web.enable-remote-write-receiver # Grafana Alloy on the Vivobook pushes metrics here
+    volumes:
+      - ./config/prometheus:/etc/prometheus:ro
+      - ${DATA_DIR:-/Volumes/KidsSSD/kids-agent}/prometheus:/prometheus
+    ports:
+      - "9090:9090"
+    mem_limit: 512m
+    restart: unless-stopped
+
+  loki:
+    image: grafana/loki:latest
+    profiles: ["observability"]
+    command: ["-config.file=/etc/loki/config.yaml"]
+    volumes:
+      - ./config/loki/config.yaml:/etc/loki/config.yaml:ro
+      - ${DATA_DIR:-/Volumes/KidsSSD/kids-agent}/loki:/loki
+    ports:
+      - "3100:3100" # LAN: the Vivobook pushes gateway logs here
+    mem_limit: 384m
+    restart: unless-stopped
+
+  tempo:
+    image: grafana/tempo:latest
+    profiles: ["observability"]
+    command: ["-config.file=/etc/tempo/config.yaml"]
+    volumes:
+      - ./config/tempo/config.yaml:/etc/tempo/config.yaml:ro
+      - ${DATA_DIR:-/Volumes/KidsSSD/kids-agent}/tempo:/var/tempo
+    mem_limit: 384m
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:latest
+    profiles: ["observability"]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-change-me}
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+    volumes:
+      - ../grafana/provisioning:/etc/grafana/provisioning:ro
+      - ../grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - ${DATA_DIR:-/Volumes/KidsSSD/kids-agent}/grafana:/var/lib/grafana
+    ports:
+      - "3001:3000"
+    mem_limit: 256m
+    restart: unless-stopped
+
+  alertmanager:
+    image: prom/alertmanager:latest
+    profiles: ["observability"]
+    command: ["--config.file=/etc/alertmanager/config.yaml"]
+    volumes:
+      - ./config/alertmanager/config.yaml:/etc/alertmanager/config.yaml:ro
+    mem_limit: 64m
+    restart: unless-stopped
+
+  # Ships every container's logs (JSON from pino) to Loki.
+  alloy:
+    image: grafana/alloy:latest
+    profiles: ["observability"]
+    command: ["run", "/etc/alloy/config.alloy", "--storage.path=/var/lib/alloy"]
+    volumes:
+      - ./config/alloy/config.alloy:/etc/alloy/config.alloy:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    mem_limit: 128m
+    restart: unless-stopped
+
+  # LLM trace viewer (prompts, outputs, tokens, latency). Used from Phase 1.
+  phoenix:
+    image: arizephoenix/phoenix:latest
+    profiles: ["observability"]
+    environment:
+      PHOENIX_SQL_DATABASE_URL: postgresql://kids:${POSTGRES_PASSWORD:-kids}@postgres:5432/kids
+      PHOENIX_SQL_DATABASE_SCHEMA: phoenix
+    ports:
+      - "6006:6006"
+    mem_limit: 512m
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: unless-stopped
+
+  # ======================================================================= tunnel (Phase 4)
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    profiles: ["tunnel"]
+    # Create the tunnel in the Cloudflare dashboard and route ONLY these paths to the api:
+    #   /media/*  and  /oauth/*
+    command: ["tunnel", "--no-autoupdate", "run", "--token", "${CLOUDFLARE_TUNNEL_TOKEN}"]
+    mem_limit: 64m
+    restart: unless-stopped

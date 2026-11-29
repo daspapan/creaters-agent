@@ -1,0 +1,22 @@
+{
+  // Shared compiler settings. Every package extends this file.
+  // We run TypeScript directly with tsx in development and bundle with tsup
+  // for production, so "Bundler" resolution lets us skip ".js" suffixes in imports.
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": ["ES2023"],
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noImplicitOverride": true,
+    "esModuleInterop": true,
+    "resolveJsonModule": true,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+    "isolatedModules": true,
+    "verbatimModuleSyntax": false,
+    "noEmit": true,
+    "types": ["node"]
+  }
+}
